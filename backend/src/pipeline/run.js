@@ -1,9 +1,14 @@
 const { getDb } = require('../db');
-const { floorTo6hBucket } = require('../services/bucket');
+const { floorToDailyBucket, inGpuWindow } = require('../services/bucket');
+const { waitForModel } = require('../services/ollama');
 const settings = require('../services/settings');
 const { ingestAllFeeds } = require('./ingest');
 const { dedupArticles } = require('./dedup');
 const { summarizeAll, looksLikeMetaSummary } = require('./summarize');
+
+const GPU_WAIT_MS = 20 * 60 * 1000;
+const GPU_OFF_WAIT_MS = 15 * 1000;
+const EDITION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // In-process lock to prevent concurrent runs
 let running = false;
@@ -11,7 +16,7 @@ function isRunning() { return running; }
 
 /**
  * Execute one pipeline tick: ingest -> dedup -> summarize -> persist.
- * Idempotent: checks if an edition for the current 6h bucket already exists.
+ * Idempotent: checks if an edition for the current daily 18:00 bucket already exists.
  */
 async function runTick() {
   if (running) {
@@ -23,7 +28,8 @@ async function runTick() {
   try {
     const db = getDb();
     const s = settings.get();
-    const bucket = floorTo6hBucket(new Date(), s.timezone);
+    const now = new Date();
+    const bucket = floorToDailyBucket(now, s.timezone);
     console.log(`[Run] Starting tick for bucket: ${bucket} (tz=${s.timezone})`);
 
     // Check if edition already exists for this bucket
@@ -31,6 +37,12 @@ async function runTick() {
     if (existing) {
       console.log(`[Run] Edition for bucket ${bucket} already exists (id=${existing.id}), skipping.`);
       return { skipped: true, reason: 'already_exists', editionId: existing.id };
+    }
+
+    const waitMs = inGpuWindow(now, s.timezone) ? GPU_WAIT_MS : GPU_OFF_WAIT_MS;
+    const modelReady = await waitForModel(waitMs);
+    if (!modelReady) {
+      console.warn(`[Run] LLM not ready after ${Math.round(waitMs / 1000)}s; summaries may fall back.`);
     }
 
     // Step 1: Ingest
@@ -47,27 +59,25 @@ async function runTick() {
 
     // Step 2: Filter articles to align with the edition's time window.
     // Everything is stored in UTC. The bucket is the UTC instant of the
-    // cron tick in the configured timezone. We keep only articles whose
-    // pub_date falls within the 6h window ENDING at the bucket:
-    //   - pub_date >= bucket - 6h  (not too old — belongs to an earlier edition)
+    // daily 18:00 tick in the configured timezone. We keep only articles whose
+    // pub_date falls within the 24h window ENDING at the bucket:
+    //   - pub_date >= bucket - 24h (not too old — belongs to an earlier edition)
     //   - pub_date <= bucket       (strict — an article published after the
     //                              bucket goes to the NEXT edition)
-    // This guarantees an article published at 13:00 Paris (11:00Z) goes to
-    // the 18h edition (bucket 16:00Z), NOT the 12h edition (bucket 10:00Z).
-    // The configured timezone is for display only.
-    console.log('[Run] Step 2: Filter by bucket window [bucket-6h, bucket]');
+    // Example: an article published at 13:00 Paris goes to that day's 18h
+    // edition, not the previous day's.
+    console.log('[Run] Step 2: Filter by bucket window [bucket-24h, bucket]');
     const bucketMs = new Date(bucket).getTime();
-    const maxBucketAgeMs = 6 * 60 * 60 * 1000;
     const windowedArticles = rawArticles.filter((a) => {
       const t = Date.parse(a.pubDate);
       if (Number.isNaN(t)) return true; // keep if unparseable
-      return t >= bucketMs - maxBucketAgeMs && t <= bucketMs;
+      return t >= bucketMs - EDITION_WINDOW_MS && t <= bucketMs;
     });
     const outOfWindow = rawArticles.length - windowedArticles.length;
     if (outOfWindow > 0) {
       const tooOld = rawArticles.filter((a) => {
         const t = Date.parse(a.pubDate);
-        return !Number.isNaN(t) && t < bucketMs - maxBucketAgeMs;
+        return !Number.isNaN(t) && t < bucketMs - EDITION_WINDOW_MS;
       }).length;
       const afterBucket = rawArticles.filter((a) => {
         const t = Date.parse(a.pubDate);

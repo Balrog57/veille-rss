@@ -11,7 +11,7 @@ const { seedDefaultFeed } = require('./services/seed');
 const { waitForModel } = require('./services/ollama');
 const { startCron, stopCron } = require('./pipeline/cron');
 const { runTick, isRunning, resummarizeEdition } = require('./pipeline/run');
-const { floorTo6hBucket } = require('./services/bucket');
+const { floorToDailyBucket } = require('./services/bucket');
 const { pruneOldEditions } = require('./pipeline/prune');
 
 const app = express();
@@ -71,7 +71,7 @@ app.put('/api/admin/settings', requireAuth, (req, res) => {
 });
 
 // POST /api/admin/run-tick — manual tick trigger (auth required)
-// Idempotent: skips if an edition already exists for the current 6h bucket.
+// Idempotent: skips if an edition already exists for the current daily 18:00 bucket.
 app.post('/api/admin/run-tick', requireAuth, async (req, res) => {
   try {
     const result = await runTick();
@@ -82,7 +82,7 @@ app.post('/api/admin/run-tick', requireAuth, async (req, res) => {
   }
 });
 
-// POST /api/admin/force-tick — force a fresh tick for the current 6h bucket.
+// POST /api/admin/force-tick — force a fresh tick for the current daily 18:00 bucket.
 // Deletes the existing edition for the current bucket (if any) and re-runs.
 // Always forces: never returns "skipped". If the pipeline is already running,
 // returns 409 so the frontend can inform the user.
@@ -93,7 +93,7 @@ app.post('/api/admin/force-tick', requireAuth, async (req, res) => {
   try {
     const db = getDb();
     const tz = settings.get().timezone;
-    const bucket = floorTo6hBucket(new Date(), tz);
+    const bucket = floorToDailyBucket(new Date(), tz);
     const existing = db.prepare('SELECT id FROM editions WHERE bucket = ?').get(bucket);
     if (existing) {
       db.prepare('DELETE FROM articles WHERE edition_id = ?').run(existing.id);
@@ -141,8 +141,8 @@ app.post('/api/admin/prune', requireAuth, (req, res) => {
 // --- Startup ---
 // NOTE: normalizeLegacyBuckets() was removed — it incorrectly treated valid
 // Europe/Paris buckets (UTC 22/04/10/16) as legacy and corrupted them by
-// shifting to UTC 00/06/12/18. All buckets created by floorTo6hBucket() are
-// correct; legacy editions have already been handled manually.
+// shifting to UTC 00/06/12/18. All buckets created by floorToDailyBucket()
+// are 18:00 local; historical 6h editions remain valid rows.
 
 async function startup() {
   console.log('=== Veille RSS Backend ===');
@@ -154,10 +154,16 @@ async function startup() {
   // Seed default feed on first boot
   seedDefaultFeed();
 
-  // Wait for Ollama model to be available
-  const modelReady = await waitForModel(300000); // 5 min timeout
+  // Wait for the LLM: Salad GPU is only up 18h–9h, so a long poll at boot
+  // would stall daytime deploys. The 18:00 tick waits up to 20 min instead.
+  const startupWaitMs = config.llmBaseUrl ? 15000 : 300000;
+  const modelReady = await waitForModel(startupWaitMs);
   if (!modelReady) {
-    console.warn('Proceeding without Ollama model. Summaries will fall back to original descriptions.');
+    if (config.llmBaseUrl) {
+      console.warn('Salad GPU not available yet (expected outside 18h–9h). Pipeline will wait at 18:00.');
+    } else {
+      console.warn('Proceeding without Ollama model. Summaries will fall back to original descriptions.');
+    }
   }
 
   // Start Express

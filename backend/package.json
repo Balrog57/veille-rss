@@ -5,7 +5,8 @@
   "type": "commonjs",
   "scripts": {
     "start": "node src/index.js",
-    "dev": "node --watch src/index.js"
+    "dev": "node --watch src/index.js",
+    "test": "node --test test/bucket.test.js test/ingest.test.js"
   },
   "dependencies": {
     "better-sqlite3": "^11.7.0",

@@ -1,7 +1,7 @@
 name: veille
 services:
   backend:
-    image: 127.0.0.1:5500/veille-rss-backend:latest
+    image: 127.0.0.1:5500/veille-rss-backend:salad-20260830
     container_name: veille-backend
     restart: unless-stopped
     ports:

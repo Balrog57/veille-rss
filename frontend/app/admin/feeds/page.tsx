@@ -231,11 +231,11 @@ export default function AdminFeedsPage() {
                 type="text"
                 value={cronExpr}
                 onChange={(e) => setCronExpr(e.target.value)}
-                placeholder="0 */6 * * *"
+                placeholder="0 18 * * *"
                 className="w-full px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-sm text-gray-200 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
               <p className="text-xs text-zinc-500 mt-1">
-                <code>0 */6 * * *</code> = toutes les 6h &middot; <code>0 0 * * *</code> = 1 fois/jour
+                <code>0 18 * * *</code> = 1 fois/jour à 18h (GPU Salad 18h–9h) &middot; <code>0 */6 * * *</code> = toutes les 6h
               </p>
             </div>
 

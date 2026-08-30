@@ -90,7 +90,7 @@ The login endpoint is rate-limited (5 attempts per 15 minutes per IP) to prevent
 
 ### 5. First edition
 
-The pipeline runs automatically at 00:00, 06:00, 12:00, 18:00 (Paris time).
+The pipeline runs automatically once a day at 18:00 (Paris time), when the Salad GPU comes online (18h–9h).
 
 To trigger an immediate collection:
 - Click the **"Collecter"** button in the dashboard header, or
@@ -170,8 +170,8 @@ All endpoints require authentication via the `veille_sess` cookie (except `/api/
 - Fallback: if Ollama is unavailable, stores the original description with a `summary_fallback` flag
 
 ### Cron schedule
-- Four times daily: 00:00, 06:00, 12:00, 18:00 (Europe/Paris, DST-aware)
-- Each tick is idempotent — creates at most one edition per 6h bucket
+- Once daily at 18:00 (Europe/Paris, DST-aware) — Salad GPU is available 18h–9h
+- Each tick is idempotent — creates at most one edition per daily 18:00 bucket (last 24h of articles)
 - Manual tick via `POST /api/admin/run-tick`
 
 ## Troubleshooting

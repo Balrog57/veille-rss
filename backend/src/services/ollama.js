@@ -1,32 +1,54 @@
 const config = require('../config');
 
+const isOpenAICompatible = () => Boolean(config.llmBaseUrl);
+
+function llmHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  if (config.llmApiKey) headers['Salad-Api-Key'] = config.llmApiKey;
+  return headers;
+}
+
+async function configuredModelAvailable() {
+  if (isOpenAICompatible()) {
+    const res = await fetch(`${config.llmBaseUrl}/models`, {
+      headers: llmHeaders(),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return (data.data || []).some((m) => m.id === config.llmModel);
+  }
+
+  const res = await fetch(`${config.ollamaUrl}/api/tags`, {
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) return false;
+  const data = await res.json();
+  return (data.models || []).some((m) => m.name === config.ollamaModel || m.name.startsWith(config.ollamaModel + ':'));
+}
+
 /**
  * Check if the configured model exists in Ollama.
  * Polls /api/tags until found or timeout.
  */
 async function waitForModel(timeoutMs = 300000) {
   const start = Date.now();
-  const modelName = config.ollamaModel;
+  const modelName = config.llmModel;
 
   while (Date.now() - start < timeoutMs) {
     try {
-      const res = await fetch(`${config.ollamaUrl}/api/tags`);
-      if (res.ok) {
-        const data = await res.json();
-        const models = data.models || [];
-        if (models.some((m) => m.name === modelName || m.name.startsWith(modelName + ':'))) {
-          console.log(`Ollama model "${modelName}" is available.`);
-          return true;
-        }
+      if (await configuredModelAvailable()) {
+        console.log(`Configured LLM model "${modelName}" is available.`);
+        return true;
       }
     } catch {
-      // Ollama not ready yet
+      // Provider not ready yet
     }
-    console.log(`Waiting for Ollama model "${modelName}"...`);
+    console.log(`Waiting for configured LLM model "${modelName}"...`);
     await new Promise((r) => setTimeout(r, 5000));
   }
 
-  console.error(`Timeout waiting for Ollama model "${modelName}" after ${timeoutMs}ms`);
+  console.error(`Timeout waiting for configured LLM model "${modelName}" after ${timeoutMs}ms`);
   return false;
 }
 
@@ -35,10 +57,7 @@ async function waitForModel(timeoutMs = 300000) {
  */
 async function isAvailable() {
   try {
-    const res = await fetch(`${config.ollamaUrl}/api/tags`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    return res.ok;
+    return await configuredModelAvailable();
   } catch {
     return false;
   }
@@ -56,6 +75,34 @@ async function generate(prompt, { timeout = 120000, system } = {}) {
   const timer = setTimeout(() => controller.abort(), timeout);
 
   try {
+    if (isOpenAICompatible()) {
+      const messages = [];
+      if (system) messages.push({ role: 'system', content: system });
+      messages.push({ role: 'user', content: prompt });
+
+      const res = await fetch(`${config.llmBaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: llmHeaders(),
+        body: JSON.stringify({
+          model: config.llmModel,
+          messages,
+          stream: false,
+          max_tokens: 220,
+          temperature: 0.2,
+          chat_template_kwargs: { enable_thinking: false },
+        }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        console.error(`Configured LLM generate returned ${res.status}`);
+        return null;
+      }
+
+      const data = await res.json();
+      return data.choices?.[0]?.message?.content || null;
+    }
+
     const body = {
       model: config.ollamaModel,
       prompt,

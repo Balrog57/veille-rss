@@ -14,8 +14,8 @@ function startCron() {
 
   // Validate the cron expression before scheduling
   if (!cron.validate(expression)) {
-    console.error(`[Cron] Invalid cron expression "${expression}", falling back to "0 */6 * * *"`);
-    return startCronWith('0 */6 * * *', tz);
+    console.error(`[Cron] Invalid cron expression "${expression}", falling back to "${settings.DAILY_CRON_EXPR}"`);
+    return startCronWith(settings.DAILY_CRON_EXPR, tz);
   }
 
   startCronWith(expression, tz);
