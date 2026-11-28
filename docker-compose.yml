@@ -35,8 +35,8 @@ services:
 x-casaos:
   author: self
   category: Utilities
-  hostname: 192.0.2.10
-  icon: http://192.0.2.10:3000/veille-rss.png
+  hostname: ""
+  icon: https://raw.githubusercontent.com/Balrog57/veille-rss/main/frontend/public/veille-rss.png
   index: /
   is_uncontrolled: false
   main: frontend
